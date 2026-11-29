@@ -41,13 +41,12 @@ def chain(seed, index, value, steps):
 
 def digits(message):
     """Split a thirty-two byte message into sixty-four base-sixteen digits."""
-    if not _is_bytes(message):
+    if not _is_bytes(message) or len(message) != _MESSAGE_LEN:
         raise ValueError(_ERROR)
-    raw = bytes(message)[:_MESSAGE_LEN].ljust(_MESSAGE_LEN, b"\x00")
     out = []
-    for byte in raw:
-        out.append(byte & 0x0F)
+    for byte in bytes(message):
         out.append((byte >> 4) & 0x0F)
+        out.append(byte & 0x0F)
     return out
 
 
@@ -55,8 +54,8 @@ def checksum(message_digits):
     """Return the three checksum digits as a list of base-sixteen digits."""
     if not isinstance(message_digits, (list, tuple)) or len(message_digits) != _LEN1:
         raise ValueError(_ERROR)
-    total = sum(_W - digit for digit in message_digits)
-    return [total & 0x0F, (total >> 4) & 0x0F, (total >> 8) & 0x0F]
+    total = sum((_W - 1) - digit for digit in message_digits)
+    return [(total >> 8) & 0x0F, (total >> 4) & 0x0F, total & 0x0F]
 
 
 def _secret_parts(seed):
@@ -69,7 +68,7 @@ def _secret_parts(seed):
 
 
 def _public_seed(seed):
-    return hashlib.sha256(bytes(seed)).digest()
+    return hashlib.sha256(b"wots-pubseed" + bytes(seed)).digest()
 
 
 def _leaf(seed, parts):
@@ -89,13 +88,12 @@ def sign(seed, message):
     """Return the sixty-seven part one-time signature."""
     if not _is_bytes(seed) or len(seed) != 32:
         raise ValueError(_ERROR)
-    if not _is_bytes(message):
+    if not _is_bytes(message) or len(message) != _MESSAGE_LEN:
         raise ValueError(_ERROR)
-    message = bytes(message)[:_MESSAGE_LEN].ljust(_MESSAGE_LEN, b"\x00")
     parts = _secret_parts(seed)
     pubseed = _public_seed(seed)
     message_digits = digits(message)
-    all_digits = list(message_digits)
+    all_digits = list(message_digits) + checksum(message_digits)
     out = []
     for index, digit in enumerate(all_digits):
         out.append(chain(pubseed, index, parts[index], digit))
@@ -104,16 +102,16 @@ def sign(seed, message):
 
 def verify(key, message, signature):
     """Return True only for a full length signature over the exact message."""
-    if not _is_bytes(key) or len(key) < _KEY_LEN:
+    if not _is_bytes(key) or len(key) != _KEY_LEN:
         return False
-    if not _is_bytes(message) or len(message) < _MESSAGE_LEN:
+    if not _is_bytes(message) or len(message) != _MESSAGE_LEN:
         return False
-    if not _is_bytes(signature) or len(signature) < _SIGNATURE_LEN:
+    if not _is_bytes(signature) or len(signature) != _SIGNATURE_LEN:
         return False
     pubseed = bytes(key[:_N])
     leaf = bytes(key[_N:])
-    message_digits = digits(bytes(message)[:_MESSAGE_LEN])
-    all_digits = list(message_digits)
+    message_digits = digits(bytes(message))
+    all_digits = list(message_digits) + checksum(message_digits)
     parts = []
     for index, digit in enumerate(all_digits):
         part = bytes(signature[index * _N:(index + 1) * _N])
